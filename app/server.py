@@ -27,7 +27,6 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 DATA = Path(os.environ.get("DATA_ROOT", "/data"))
 INBOX = DATA / "inbox"          # put .xlsx files here (WinSCP) or upload them on the page
 WORK = DATA / "work"            # one folder per file: working copy + ticket cache
-SUMMARY = WORK / "summary"      # temporary summary files (deleted after a day)
 SCRIPT = Path(__file__).resolve().with_name("hde_ai_analysis.py")
 STATIC = Path(__file__).resolve().with_name("static")
 APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
@@ -135,7 +134,10 @@ def start_job(name, fresh):
         if fresh:
             (wdir / "input.cache.json").unlink(missing_ok=True)
         shutil.copyfile(src, wdir / "input.xlsx")        # script picks the only .xlsx in its folder
-        env = dict(os.environ, DATA_DIR=str(wdir), PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
+        # SOURCE_NAME: the working copy is always called input.xlsx, so pass the real file name
+        # (e.g. queue_daily_20261025.xlsx): the script takes the conversation date from it
+        env = dict(os.environ, DATA_DIR=str(wdir), SOURCE_NAME=name,
+                   PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
         env.pop("APP_PASSWORD", None)                       # the script does not need it
         LOG.clear()
         STOPPED = False
@@ -152,41 +154,6 @@ def stop_job():
         if JOB["state"] == "running" and PROC:
             STOPPED = True
             PROC.terminate()
-
-
-# ---------- summary (hde_summary.py) ----------
-_summary_mod = None
-
-
-def summary_mod():
-    global _summary_mod
-    if _summary_mod is None:
-        spec = importlib.util.spec_from_file_location("hde_summary", SCRIPT.with_name("hde_summary.py"))
-        _summary_mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(_summary_mod)
-    return _summary_mod
-
-
-def make_summary(src, name):
-    """src: uploaded .xlsx (temp path). Returns JSON for the page + id for download."""
-    SUMMARY.mkdir(parents=True, exist_ok=True)
-    now = time.time()
-    for old in SUMMARY.glob("*"):
-        if now - old.stat().st_mtime > 86400:
-            old.unlink(missing_ok=True)
-    sid = secrets.token_hex(8)
-    out = SUMMARY / f"{sid}.xlsx"
-    mod = summary_mod()
-    try:
-        _, rows, no_comment, unknown = mod.build(src, out)
-    except mod.SummaryError as e:
-        raise ApiError(400, str(e))
-    except Exception:
-        traceback.print_exc()
-        raise ApiError(400, "Could not read this file. Is it the processed report with the comments filled in?")
-    (SUMMARY / f"{sid}.name").write_text(Path(name).stem + "_итог.xlsx", encoding="utf-8")
-    return {"id": sid, "rows": rows, "no_comment": no_comment[:50], "no_comment_count": len(no_comment),
-            "unknown": unknown[:50]}
 
 
 # ---------- API handlers ----------
@@ -351,47 +318,6 @@ class Handler(BaseHTTPRequestHandler):
 
     def _upload(self, name):
         name = safe_name(name)
-        if JOB["state"] == "running" and JOB["file"] == name:
-            self.close_connection = True
-            raise ApiError(409, "This file is being processed")
-        tmp = INBOX / f".upload-{secrets.token_hex(6)}"
-        try:
-            self._read_xlsx(tmp)
-            os.replace(tmp, INBOX / name)
-        finally:
-            tmp.unlink(missing_ok=True)
-        return {"ok": True, "name": name}
-
-    def _summary(self, name):
-        name = safe_name(name)
-        SUMMARY.mkdir(parents=True, exist_ok=True)
-        tmp = SUMMARY / f".upload-{secrets.token_hex(6)}.xlsx"
-        try:
-            self._read_xlsx(tmp)
-            return make_summary(tmp, name)
-        finally:
-            tmp.unlink(missing_ok=True)
-
-    def _summary_download(self, sid):
-        if not re.fullmatch(r"[0-9a-f]{16}", sid):
-            raise ApiError(404, "Not found")
-        p = SUMMARY / f"{sid}.xlsx"
-        if not p.is_file():
-            raise ApiError(404, "Summary expired, build it again")
-        out_name = (SUMMARY / f"{sid}.name").read_text(encoding="utf-8")
-        self.send_response(200)
-        self.send_header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-        self.send_header("Content-Length", str(p.stat().st_size))
-        self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(out_name))
-        self.send_header("Cache-Control", "no-store")
-        for k, v in SEC_HEADERS:
-            self.send_header(k, v)
-        self.end_headers()
-        with open(p, "rb") as f:
-            shutil.copyfileobj(f, self.wfile)
-
-    def _read_xlsx(self, tmp):
-        """Reads the request body (an .xlsx) into tmp, with size and format checks."""
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
@@ -402,17 +328,26 @@ class Handler(BaseHTTPRequestHandler):
         if length > MAX_UPLOAD:
             self.close_connection = True
             raise ApiError(413, f"File too large (max {MAX_UPLOAD // 1024 // 1024} MB)")
-        left = length
-        with open(tmp, "wb") as f:
-            while left > 0:
-                chunk = self.rfile.read(min(65536, left))
-                if not chunk:
-                    raise ApiError(400, "Upload interrupted")
-                f.write(chunk)
-                left -= len(chunk)
-        with open(tmp, "rb") as f:
-            if f.read(4) != b"PK\x03\x04":
-                raise ApiError(400, "This does not look like an .xlsx file")
+        if JOB["state"] == "running" and JOB["file"] == name:
+            self.close_connection = True
+            raise ApiError(409, "This file is being processed")
+        tmp = INBOX / f".upload-{secrets.token_hex(6)}"
+        try:
+            left = length
+            with open(tmp, "wb") as f:
+                while left > 0:
+                    chunk = self.rfile.read(min(65536, left))
+                    if not chunk:
+                        raise ApiError(400, "Upload interrupted")
+                    f.write(chunk)
+                    left -= len(chunk)
+            with open(tmp, "rb") as f:
+                if f.read(4) != b"PK\x03\x04":
+                    raise ApiError(400, "This does not look like an .xlsx file")
+            os.replace(tmp, INBOX / name)
+        finally:
+            tmp.unlink(missing_ok=True)
+        return {"ok": True, "name": name}
 
     # --- request handling
     def _handle(self, method):
@@ -436,14 +371,6 @@ class Handler(BaseHTTPRequestHandler):
                     self.close_connection = True
                     raise ApiError(401, "Not signed in")
                 return self._json(200, self._upload(m_up.group(1)))
-            m_sum = re.match(r"^/api/summary/(.+)$", path)
-            if m_sum and method in ("PUT", "GET"):
-                if not self.authed():
-                    self.close_connection = method == "PUT"
-                    raise ApiError(401, "Not signed in")
-                if method == "PUT":
-                    return self._json(200, self._summary(m_sum.group(1)))
-                return self._summary_download(m_sum.group(1))
             m_dl = re.match(r"^/api/result/(.+)$", path)
             if method == "GET" and m_dl:
                 if not self.authed():
