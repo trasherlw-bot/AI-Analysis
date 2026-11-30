@@ -181,7 +181,7 @@ def make_summary(src, name):
     out = SUMMARY / f"{sid}.xlsx"
     mod = summary_mod()
     try:
-        _, rows, no_comment, unknown = mod.build(src, out)
+        _, rows, no_comment, unknown, day = mod.build(src, out, source_name=name)
     except mod.SummaryError as e:
         raise ApiError(400, str(e))
     except Exception:
@@ -189,7 +189,7 @@ def make_summary(src, name):
         raise ApiError(400, "Could not read this file. Is it the processed report with the comments filled in?")
     (SUMMARY / f"{sid}.name").write_text(Path(name).stem + "_итог.xlsx", encoding="utf-8")
     return {"id": sid, "rows": rows, "no_comment": no_comment[:50], "no_comment_count": len(no_comment),
-            "unknown": unknown[:50]}
+            "unknown": unknown[:50], "date": day.strftime("%d.%m.%Y") if day else None}
 
 
 # ---------- API handlers ----------

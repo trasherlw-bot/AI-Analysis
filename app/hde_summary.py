@@ -17,6 +17,7 @@
 """
 import re
 import sys
+from datetime import date
 from pathlib import Path
 
 from openpyxl import load_workbook
@@ -130,7 +131,17 @@ def count_esc(ws):
     return res
 
 
-def write_summary(wb, stats, esc):
+def date_from_name(name) -> date | None:
+    """queue_daily_20261129.xlsx -> 29.11.2026 (первые 8 цифр подряд, похожие на дату)."""
+    for m in re.finditer(r"(?<!\d)(20\d{2})(\d{2})(\d{2})(?!\d)", Path(str(name)).name):
+        try:
+            return date(int(m[1]), int(m[2]), int(m[3]))
+        except ValueError:
+            pass
+    return None
+
+
+def write_summary(wb, stats, esc, day=None):
     if SUMMARY_SHEET in wb.sheetnames:
         del wb[SUMMARY_SHEET]
     ws = wb.create_sheet(SUMMARY_SHEET, 0)
@@ -141,15 +152,15 @@ def write_summary(wb, stats, esc):
 
     total = sum(s["Итого"] for s in stats.values()) + (esc["Итого"] if TOTAL_INCLUDES_ESC else 0)
     rows = [("Итого", total, "total")]
-    rows.append((f"{SCORE_BLOCK} оглавление", None, "head"))
+    rows.append((f"{SCORE_BLOCK} оглавление", day, "head"))
     for m, _ in MARKS:
         rows.append((m, sum(s[m] for s in stats.values()), ""))
     for t in ORDER:
-        rows.append((f"{t} оглавление", None, "head"))
+        rows.append((f"{t} оглавление", day, "head"))
         rows.append(("Итого", stats[t]["Итого"], "sub"))
         for m, _ in MARKS:
             rows.append((m, stats[t][m], ""))
-    rows.append(("Эскалация оглавление", None, "head"))
+    rows.append(("Эскалация оглавление", day, "head"))
     rows.append(("Итого", esc["Итого"], "sub"))
     for m in ESC_MARKS:
         rows.append((m, esc[m], ""))
@@ -160,13 +171,17 @@ def write_summary(wb, stats, esc):
         for c in (a, b):
             c.border = box
         if kind == "head":
-            ws.merge_cells(start_row=i, start_column=1, end_row=i, end_column=2)
-            a.font, a.fill = bold, head_fill
+            # заголовок блока не объединяем: справа — дата из имени файла,
+            # чтобы правый столбец можно было скопировать целиком
+            a.font = b.font = bold
+            a.fill = b.fill = head_fill
+            if isinstance(value, date):
+                b.number_format = "DD.MM.YYYY"
         elif kind in ("total", "sub"):
             a.font = b.font = bold
         b.alignment = Alignment(horizontal="center")
     ws.column_dimensions["A"].width = 32
-    ws.column_dimensions["B"].width = 10
+    ws.column_dimensions["B"].width = 12
     return rows
 
 
@@ -174,20 +189,24 @@ class SummaryError(Exception):
     pass
 
 
-def build(path: Path, out: Path | None = None):
+def build(path: Path, out: Path | None = None, source_name: str | None = None):
     """Считает итог и сохраняет копию файла с листом «Итог».
-    Возвращает (out, rows, no_comment, unknown); rows — [(подпись, число, вид)]."""
+    source_name — настоящее имя файла (для даты), если path временный.
+    Возвращает (out, rows, no_comment, unknown, day); rows — [(подпись, число/дата, вид)]."""
     wb = load_workbook(path)
     for name in (MAIN_SHEET, ESC_SHEET):
         if name not in wb.sheetnames:
             raise SummaryError(f"Нет листа «{name}». Есть: {', '.join(wb.sheetnames)}")
     stats, no_comment, unknown = count_main(wb[MAIN_SHEET])
     esc = count_esc(wb[ESC_SHEET])
-    rows = write_summary(wb, stats, esc)
+    day = date_from_name(source_name or path.name)
+    rows = write_summary(wb, stats, esc, day)
     out = out or path.with_name(path.stem + "_итог.xlsx")
     wb.save(out)
-    rows = [(label.replace(" оглавление", ""), value, kind) for label, value, kind in rows]
-    return out, rows, no_comment, unknown
+    rows = [(label.replace(" оглавление", ""),
+             value.strftime("%d.%m.%Y") if isinstance(value, date) else value, kind)
+            for label, value, kind in rows]
+    return out, rows, no_comment, unknown, day
 
 
 def main():
@@ -201,12 +220,14 @@ def main():
         path = max(files, key=lambda f: f.stat().st_mtime)
     print("Файл:", path)
     try:
-        out, rows, no_comment, unknown = build(path)
+        out, rows, no_comment, unknown, day = build(path)
     except SummaryError as e:
         sys.exit(str(e))
     except PermissionError:
         sys.exit("Не могу сохранить итог — закройте его в Excel и запустите снова.")
 
+    if not day:
+        print("! В имени файла нет даты (queue_daily_ГГГГММДД) — в заголовках блоков дата не проставлена.")
     for label, value, kind in rows:
         print(("\n" if kind == "head" else "  ") + label + ("" if value is None else f": {value}"))
     if no_comment:

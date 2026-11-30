@@ -45,7 +45,8 @@ a.btn { text-decoration: none; display: inline-block; text-align: center; }
 .sum { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 14px; }
 .sum td { padding: 7px 10px; border-top: 1px solid #2a2f3b; }
 .sum td:last-child { text-align: right; width: 80px; font-variant-numeric: tabular-nums; }
-.sum tr.head td { text-align: left; width: auto; background: #262b38; font-weight: 700; color: #f3f4f6; border-top: 8px solid rgba(27,30,39,.92); }
+.sum tr.head td { background: #262b38; font-weight: 700; color: #f3f4f6; border-top: 8px solid rgba(27,30,39,.92); }
 .sum tr.total td, .sum tr.sub td { font-weight: 700; }
 .sum tr:not(.head):not(.total):not(.sub) td:first-child { padding-left: 22px; color: #a5adbb; }
 .row.between a.btn { text-decoration: none; }
+.sum tr.head td:first-child { text-align: left; }

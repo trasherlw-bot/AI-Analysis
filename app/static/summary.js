@@ -51,15 +51,35 @@ $('#go').addEventListener('click', async () => {
   } finally { $('#go').disabled = false; }
 });
 
+let lastValues = [];
+
+// Правый столбец одной колонкой: вставляется в Excel сверху вниз.
+// Сайт открыт по http, где navigator.clipboard недоступен, поэтому есть запасной способ.
+$('#copy').addEventListener('click', async () => {
+  const text = lastValues.join('\n');
+  try {
+    if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(text);
+    else {
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      const ok = document.execCommand('copy'); ta.remove();
+      if (!ok) throw new Error();
+    }
+    toast('Скопировано: ' + lastValues.length + ' строк');
+  } catch { toast('Не получилось скопировать — скачайте .xlsx'); }
+});
+
 function render(d) {
   $('#rows').innerHTML = d.rows.map(([label, value, kind]) => kind === 'head'
-    ? `<tr class="head"><td colspan="2">${esc(label)}</td></tr>`
+    ? `<tr class="head"><td>${esc(label)}</td><td>${esc(value ?? '')}</td></tr>`
     : `<tr class="${kind}"><td>${esc(label)}</td><td>${value ?? ''}</td></tr>`).join('');
   const w = [];
   if (d.no_comment_count) w.push(`Без комментария строк: ${d.no_comment_count} (например: ${d.no_comment.slice(0, 10).join(', ')}). Они вошли в «Итого», но не в Корректно / Ошибка / Убрал.`);
   if (d.unknown.length) w.push(`Непонятный комментарий в строках: ${d.unknown.slice(0, 10).join(', ')}. Проверьте написание.`);
   $('#warns').innerHTML = w.map(t => `<div class="warn">${esc(t)}</div>`).join('');
   $('#dl').href = 'api/summary/' + d.id;
+  lastValues = d.rows.map(([, value]) => value ?? '');
   $('#result').hidden = false;
 }
 
