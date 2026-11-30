@@ -72,7 +72,8 @@ Run it again after about 20 minutes.
 
 ## Summary (HDE Сводка)
 Page `http://trasherlw.fvds.ru/hde-analysis/summary.html` (same password). Upload the processed report with comments filled in and get
-the totals: per «Тип запроса» (Оценка, Отмена, Подтверждение отмены, Перенос, Другое) — Итого / Корректно / Ошибка / Убрал из потока;
+the totals: Итого = all обращения; «Оценка» = Корректно / Ошибка / Убрал из потока over all обращения;
+per «Тип запроса» (Отмена, Подтверждение отмены, Перенос, Другое) — Итого / Корректно / Ошибка / Убрал из потока;
 Эскалация — rows on sheet «Эскалации» minus the header, Корректно / Ошибка. The downloaded file is a copy of yours with the «Итог» sheet first.
 Rules (column names, words to look for) are in the settings block at the top of `app/hde_summary.py`.
 Uploaded files are not kept: the result is stored in `data/work/summary/` and deleted after a day.
