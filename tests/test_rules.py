@@ -45,8 +45,12 @@ class ReportRules(unittest.TestCase):
     def test_cancel_negative(self):
         self.assertFalse(v(client="Где моя посылка?", subject="Статус", result=RET)[0])   # клиент не просит отмену
         self.assertFalse(v(client="Отмена", result=OPER)[0])                              # ИИ не оформил
-        self.assertFalse(v(client="Отмена", result="Отмена невозможна → клиенту дан ответ + оператору")[0])
         self.assertFalse(v(client="", subject="", result=RET)[0])
+
+    def test_cancel_positive_since_new_keywords(self):
+        # с коммита «new keywords for cancel» эти итоги тоже считаются верной обработкой отмены
+        self.assertTrue(v(client="Отмена", result="Отмена невозможна → клиенту дан ответ + оператору")[0])
+        self.assertTrue(v(client="Отмена", result="Сбор по заказу ещё не забран → оператору")[0])
 
     # ---- подтверждение отмены
     def test_proof_needs_only_f(self):

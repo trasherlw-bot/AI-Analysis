@@ -11,6 +11,7 @@ back into a copy of the workbook. Served at `http://trasherlw.fvds.ru/hde-analys
 | `/opt/hde-analysis/data/work/` | per-file working copy, result and ticket cache (safe to delete; tickets will be downloaded again) |
 | `/opt/hde-analysis/.env` | HDE email and API key, page password. **Secret: keep `chmod 600`, never share** |
 | `app/hde_ai_analysis.py` | your script. Only 3 lines changed (read `HDE_DOMAIN`, `DATA_DIR`, `HDE_BASE_URL` from the environment) |
+| `app/hde_summary.py` | summary table (Итог) from a processed file **after** all «Комментарий КСЭ» are filled in. Page: `/hde-analysis/summary.html`, or locally: `python hde_summary.py file.xlsx` |
 | `nginx-hde-analysis.conf` | nginx rules for `/hde-analysis/` |
 | `hub-index.html` | project hub page with the third card |
 
@@ -68,3 +69,10 @@ Run it again after about 20 minutes.
 - Upload limit 25 MB, `.xlsx` only.
 - The port (3003) is bound to 127.0.0.1; only nginx can reach it.
 - Enable HTTPS before using the page from outside your home network, otherwise the password is sent unencrypted.
+
+## Summary (HDE Сводка)
+Page `http://trasherlw.fvds.ru/hde-analysis/summary.html` (same password). Upload the processed report with comments filled in and get
+the totals: per «Тип запроса» (Оценка, Отмена, Подтверждение отмены, Перенос, Другое) — Итого / Корректно / Ошибка / Убрал из потока;
+Эскалация — rows on sheet «Эскалации» minus the header, Корректно / Ошибка. The downloaded file is a copy of yours with the «Итог» sheet first.
+Rules (column names, words to look for) are in the settings block at the top of `app/hde_summary.py`.
+Uploaded files are not kept: the result is stored in `data/work/summary/` and deleted after a day.

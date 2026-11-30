@@ -42,3 +42,10 @@ a.btn { text-decoration: none; display: inline-block; text-align: center; }
 .log { background: #0c0e13; border: 1px solid #2a2f3b; border-radius: 10px; padding: 12px; margin: 0; max-height: 320px; overflow: auto; font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-word; }
 #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #e5e7eb; color: #111318; padding: 10px 16px; border-radius: 99px; font-size: 14px; opacity: 0; pointer-events: none; transition: opacity .2s; max-width: 90vw; }
 #toast.show { opacity: 1; }
+.sum { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 14px; }
+.sum td { padding: 7px 10px; border-top: 1px solid #2a2f3b; }
+.sum td:last-child { text-align: right; width: 80px; font-variant-numeric: tabular-nums; }
+.sum tr.head td { text-align: left; width: auto; background: #262b38; font-weight: 700; color: #f3f4f6; border-top: 8px solid rgba(27,30,39,.92); }
+.sum tr.total td, .sum tr.sub td { font-weight: 700; }
+.sum tr:not(.head):not(.total):not(.sub) td:first-child { padding-left: 22px; color: #a5adbb; }
+.row.between a.btn { text-decoration: none; }
