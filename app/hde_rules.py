@@ -7,7 +7,10 @@
 import re
 from datetime import datetime, time as dtime
 
+from openpyxl.formatting.rule import FormulaRule
+from openpyxl.styles import PatternFill
 from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.datavalidation import DataValidation
 
 OK = "Корректно"
 
@@ -154,6 +157,42 @@ def report_date(wb):
     return None
 
 
+# Для ручной разметки того, что скрипт не смог оценить: в пустых ячейках комментария — выпадающий список
+# и жёлтая подсветка (подсветка условная: пропадает, как только ячейку заполнили).
+REPORT_CHOICES = ("Корректно", "Ошибка", "Убрал из потока ассистента")
+ESC_CHOICES = ("Корректно", "Ошибка")
+BLANK_FILL = "FFF2CC"
+
+
+def add_manual_marking(ws, col, last_row, choices):
+    """Выпадающий список значений (другой текст вводить тоже можно) и подсветка пустых ячеек
+    в колонке col, строки 2..last_row. Повторный запуск не дублирует правила."""
+    if last_row < 2:
+        return
+    letter = get_column_letter(col)
+    rng = f"{letter}2:{letter}{last_row}"
+    formula1 = '"' + ",".join(choices) + '"'
+    if not any(dv.formula1 == formula1 and rng in str(dv.sqref) for dv in ws.data_validations.dataValidation):
+        dv = DataValidation(type="list", formula1=formula1, allow_blank=True, showErrorMessage=False,
+                            showDropDown=False)   # showDropDown=False — в Excel это и значит «показывать стрелку»
+        dv.add(rng)
+        ws.add_data_validation(dv)
+    formula = f"LEN(TRIM({letter}2))=0"
+    already = any(rng in str(cf.sqref) and any(r.formula and r.formula[0] == formula for r in cf.rules)
+                  for cf in ws.conditional_formatting)
+    if not already:
+        fill = PatternFill(start_color=BLANK_FILL, end_color=BLANK_FILL, fill_type="solid")
+        ws.conditional_formatting.add(rng, FormulaRule(formula=[formula], fill=fill))
+
+
+def _last_data_row(ws, cols):
+    """Последняя строка, где есть значение хотя бы в одной из колонок cols (номера)."""
+    for row in range(ws.max_row, 1, -1):
+        if any(ws.cell(row, c).value not in (None, "") for c in cols):
+            return row
+    return 1
+
+
 def _write_ok(ws, row, col, stats):
     """Пишет «Корректно» в пустую ячейку. Чужие значения не трогает. -> True, если записали."""
     cur = ws.cell(row, col).value
@@ -190,6 +229,8 @@ def apply_report(wb, log=print):
         elif get(row, "opinion") in (None, ""):
             key = str(get(row, "result") or "—").strip()
             stats["left"][key] = stats["left"].get(key, 0) + 1
+    data_cols = [cols[k] for k in ("result", "client") if k in cols]
+    add_manual_marking(ws, cols["opinion"], _last_data_row(ws, data_cols), REPORT_CHOICES)
     letter = get_column_letter(cols["opinion"])
     log(f"«{REPORT_SHEET}»: строк {stats['rows']}; «{OK}» проставлено {stats['marked']} в колонке {letter} "
         f"({', '.join(f'{k}: {v}' for k, v in stats['by_rule'].items()) or '—'}); "
@@ -377,6 +418,7 @@ def apply_escalations(wb, log=print):
         if _write_ok(ws, row, cols["opinion"], stats):
             stats["marked"] += 1
             stats["rule1" if why == "правило 1" else "rule2"] += 1
+    add_manual_marking(ws, cols["opinion"], _last_data_row(ws, [cols[k] for k in ESC_REQUIRED]), ESC_CHOICES)
     log(f"«{ESC_SHEET}»: «{OK}» — {stats['marked']} (правило 1: {stats['rule1']}, правило 2: {stats['rule2']}); "
         f"ячейка уже занята вашим текстом: {stats['occupied']}; не прочитано время: {stats['bad_time']}")
     if stats["other_roles"]:

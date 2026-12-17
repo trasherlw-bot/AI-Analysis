@@ -73,7 +73,15 @@ Run it again after about 20 minutes.
 ## Summary (HDE Сводка)
 Page `http://trasherlw.fvds.ru/hde-analysis/summary.html` (same password). Upload the processed report with comments filled in and get
 the totals: Итого = all обращения; «Оценка» = Корректно / Ошибка / Убрал из потока over all обращения;
-per «Тип запроса» (Отмена, Подтверждение отмены, Перенос, Другое) — Итого / Корректно / Ошибка / Убрал из потока;
-Эскалация — rows on sheet «Эскалации» minus the header, Корректно / Ошибка. The downloaded file is a copy of yours with the «Итог» sheet first.
+per «Тип запроса» (Отмена, Подтверждение отмены, Перенос, Уточнение статуса, Другое) — Итого / Корректно / Ошибка / Убрал из потока;
+Эскалация — rows on sheet «Эскалации» minus the header, Корректно / Ошибка.
+**«Ответ ИИ»** block (at the bottom, so the rows above keep their places): by column «Итог» every обращение is
+«Ответил» / «Перевод на оператора» / «Другое» (phrase lists in `STATUS_PHRASES`), overall and per type; «Эскалация» = all rows of the
+«Эскалации» sheet, and «Итого (с эскалациями)» = all обращения + эскалации. A value of «Итог» that is not in the lists is classified by meaning
+(«клиенту» → Ответил, only «оператору» → Перевод, else Другое) and the page lists it so you can add the phrase.
+«Уточнение статуса»: «Тип запроса» has that value, or (when the type is «Другое»/empty) the phrase appears anywhere in the row.
+The downloaded file is a copy of yours with the «Итог» sheet first.
+**Manual marking:** after the automatic pass, the «Комментарий КСЭ» column (and on «Эскалации») gets a drop-down
+(Корректно / Ошибка / Убрал из потока ассистента) and empty cells are highlighted yellow; the highlight disappears when you fill the cell.
 Rules (column names, words to look for) are in the settings block at the top of `app/hde_summary.py`.
 Uploaded files are not kept: the result is stored in `data/work/summary/` and deleted after a day.

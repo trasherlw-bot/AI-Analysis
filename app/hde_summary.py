@@ -7,6 +7,8 @@
   * лист «Обращения»: «Итого» — все обращения; блок «Оценка» — Корректно / Ошибка / Убрал
     по всем обращениям вместе; дальше по каждому типу (колонка C «Тип запроса») —
     Итого / Корректно / Ошибка / Убрал из потока ассистента по колонке комментария (I);
+  * блок «Ответ ИИ» (внизу): сколько обращений ИИ «Ответил», «Перевод на оператора» или «Другое»
+    (по колонке «Итог», F) — по всем обращениям и по каждому типу; «Эскалация» = все строки листа «Эскалации»;
   * Эскалация: Итого = число строк листа «Эскалации» минус 1 (заголовок),
     Корректно / Ошибка — по колонке комментария этого листа;
   * пишет лист «Итог» в копию файла: <имя>_итог.xlsx (исходник не трогается).
@@ -43,9 +45,47 @@ TYPES = [
     ("Подтверждение отмены", ["подтвержд"]),
     ("Отмена", ["отмен"]),
     ("Перенос", ["перенос", "смена даты", "изменение даты"]),
+    ("Уточнение статуса", ["уточнение статуса"]),
 ]
 OTHER = "Другое"
-ORDER = ["Отмена", "Подтверждение отмены", "Перенос", OTHER]   # порядок в таблице
+ORDER = ["Отмена", "Подтверждение отмены", "Перенос", "Уточнение статуса", OTHER]   # порядок в таблице
+
+# Если в «Тип запроса» нет готового типа (пусто / «Другое»), но где-то в СТРОКЕ встречается эта фраза —
+# обращение относится к этому типу. Готовые типы (Отмена, Перенос, ...) из колонки C этим не перебиваются.
+ROW_TYPES = [
+    ("Уточнение статуса", ["уточнение статуса"]),
+]
+
+# ---- «Ответ ИИ»: что ИИ сделал с обращением, по колонке «Итог» (F). Регистр и вид стрелки не важны.
+RESULT_HEADER = "Итог"
+RESULT_COL = "F"
+ST_ANSWERED = "Ответил"
+ST_OPERATOR = "Перевод на оператора"
+ST_OTHER = "Другое"
+STATUSES = [ST_ANSWERED, ST_OPERATOR, ST_OTHER]
+ESC_LABEL = "Эскалация"
+STATUS_PHRASES = [
+    (ST_ANSWERED, [
+        "Возврат оформлен + ответ клиенту",
+        "Дата доставки изменена + ответ клиенту",
+        "Дата недоступна → клиенту отправлен список вариантов",
+        "Дата уже стоит в УПД → ответ клиенту по шаблону",
+        "Запрос подтверждения отмены → ответ клиенту",
+        "Отмена невозможна → клиенту дан ответ + оператору",
+    ]),
+    (ST_OPERATOR, [
+        "Подтверждение просят, а отмены не было → оператору",
+        "Сбор по заказу ещё не забран → оператору",
+        "Сегодня или завтра УПД не дал → оператору",
+        "Не удалось автоматически → оператору",
+    ]),
+    (ST_OTHER, [
+        "Не запрос на отмену → оператору (предохранитель)",
+        "Не чистая отмена (претензия/уточнение) → оператору",
+    ]),
+]
+# Значение «Итог», которого нет в списке выше, определяется по смыслу («клиенту» → Ответил,
+# только «оператору» → Перевод, иначе Другое) и выводится в предупреждении — добавьте его в список.
 
 # Блок «Оценка» — это не тип запроса, а общий итог: Корректно / Ошибка / Убрал
 # по ВСЕМ обращениям (сумма по всем типам), без своей строки «Итого».
@@ -62,8 +102,15 @@ TOTAL_INCLUDES_ESC = False           # True = верхнее «Итого» вк
 # =====================================================
 
 
+_ARROWS = re.compile(r"\s*(?:→|->|=>|⇒|➔|➜|—>|–>)\s*")
+
+
 def norm(v) -> str:
-    return re.sub(r"\s+", " ", str(v or "").replace("\xa0", " ")).strip().lower()
+    s = str(v or "").replace("\xa0", " ").lower().replace("ё", "е")
+    return re.sub(r"\s+", " ", _ARROWS.sub(" → ", s)).strip()
+
+
+_STATUS_NORM = [(st, [norm(p) for p in phrases]) for st, phrases in STATUS_PHRASES]
 
 
 def find_col(ws, header: str, fallback_letter: str) -> int:
@@ -83,15 +130,33 @@ def mark_of(comment) -> str | None:
     return None
 
 
-def type_of(value) -> str:
+def type_of(value, row_values=()) -> str:
     n = norm(value)
     for name in ORDER:
-        if n == norm(name):
+        if name != OTHER and n == norm(name):
             return name
     for name, words in TYPES:
         if any(w in n for w in words):
             return name
+    text = " | ".join(norm(v) for v in row_values if v not in (None, ""))
+    for name, words in ROW_TYPES:
+        if any(norm(w) in text for w in words):
+            return name
     return OTHER
+
+
+def status_of(result):
+    """«Итог» (F) -> (статус, распознан_ли_по_списку)."""
+    n = norm(result)
+    if n:
+        for st, phrases in _STATUS_NORM:
+            if any(p in n for p in phrases):
+                return st, True
+    if "клиент" in n:
+        return ST_ANSWERED, False
+    if "оператор" in n:
+        return ST_OPERATOR, False
+    return ST_OTHER, False
 
 
 def row_is_empty(ws, row: int) -> bool:
@@ -101,13 +166,21 @@ def row_is_empty(ws, row: int) -> bool:
 def count_main(ws):
     tcol = find_col(ws, TYPE_HEADER, TYPE_COL)
     ccol = find_col(ws, COMMENT_HEADER, COMMENT_COL)
-    stats = {t: {"Итого": 0, **{m: 0 for m, _ in MARKS}} for t in ORDER}
+    rcol = find_col(ws, RESULT_HEADER, RESULT_COL)
+    stats = {t: {"Итого": 0, **{m: 0 for m, _ in MARKS}, "status": {st: 0 for st in STATUSES}} for t in ORDER}
     no_comment, unknown = [], []
+    guessed = {}   # значение «Итог», которого нет в списке: {текст: [статус, сколько]}
     for row in range(2, ws.max_row + 1):
         if row_is_empty(ws, row):
             continue
-        t = type_of(ws.cell(row, tcol).value)
+        t = type_of(ws.cell(row, tcol).value, [c.value for c in ws[row]])
         stats[t]["Итого"] += 1
+        result = ws.cell(row, rcol).value
+        st, known = status_of(result)
+        stats[t]["status"][st] += 1
+        if not known:
+            key = re.sub(r"\s+", " ", str(result or "").strip()) or "(пусто)"
+            guessed.setdefault(key, [st, 0])[1] += 1
         comment = ws.cell(row, ccol).value
         m = mark_of(comment)
         if m:
@@ -116,7 +189,7 @@ def count_main(ws):
             unknown.append(row)
         else:
             no_comment.append(row)
-    return stats, no_comment, unknown
+    return stats, no_comment, unknown, guessed
 
 
 def count_esc(ws):
@@ -165,6 +238,19 @@ def write_summary(wb, stats, esc, day=None):
     for m in ESC_MARKS:
         rows.append((m, esc[m], ""))
 
+    # ---- «Ответ ИИ»: добавлено НИЖЕ прежних блоков, чтобы старые строки остались на своих местах
+    tickets = sum(s["Итого"] for s in stats.values())
+    rows.append(("Ответ ИИ оглавление", day, "head"))
+    rows.append(("Итого (с эскалациями)", tickets + esc["Итого"], "total"))
+    for st in STATUSES:
+        rows.append((st, sum(s["status"][st] for s in stats.values()), ""))
+    rows.append((ESC_LABEL, esc["Итого"], ""))
+    for t in ORDER:
+        rows.append((f"{t} — ответ ИИ оглавление", day, "head"))
+        rows.append(("Итого", stats[t]["Итого"], "sub"))
+        for st in STATUSES:
+            rows.append((st, stats[t]["status"][st], ""))
+
     for i, (label, value, kind) in enumerate(rows, 1):
         a = ws.cell(i, 1, label.replace(" оглавление", ""))
         b = ws.cell(i, 2, value)
@@ -192,12 +278,12 @@ class SummaryError(Exception):
 def build(path: Path, out: Path | None = None, source_name: str | None = None):
     """Считает итог и сохраняет копию файла с листом «Итог».
     source_name — настоящее имя файла (для даты), если path временный.
-    Возвращает (out, rows, no_comment, unknown, day); rows — [(подпись, число/дата, вид)]."""
+    Возвращает (out, rows, no_comment, unknown, day, notes); notes — предупреждения о незнакомых «Итог»; rows — [(подпись, число/дата, вид)]."""
     wb = load_workbook(path)
     for name in (MAIN_SHEET, ESC_SHEET):
         if name not in wb.sheetnames:
             raise SummaryError(f"Нет листа «{name}». Есть: {', '.join(wb.sheetnames)}")
-    stats, no_comment, unknown = count_main(wb[MAIN_SHEET])
+    stats, no_comment, unknown, guessed = count_main(wb[MAIN_SHEET])
     esc = count_esc(wb[ESC_SHEET])
     day = date_from_name(source_name or path.name)
     rows = write_summary(wb, stats, esc, day)
@@ -206,7 +292,9 @@ def build(path: Path, out: Path | None = None, source_name: str | None = None):
     rows = [(label.replace(" оглавление", ""),
              value.strftime("%d.%m.%Y") if isinstance(value, date) else value, kind)
             for label, value, kind in rows]
-    return out, rows, no_comment, unknown, day
+    notes = [f"«Итог» = «{k}» ×{n}: нет в списке, засчитано как «{st}». Если это не так — "
+             f"добавьте фразу в STATUS_PHRASES (hde_summary.py)." for k, (st, n) in guessed.items()]
+    return out, rows, no_comment, unknown, day, notes
 
 
 def main():
@@ -220,7 +308,7 @@ def main():
         path = max(files, key=lambda f: f.stat().st_mtime)
     print("Файл:", path)
     try:
-        out, rows, no_comment, unknown, day = build(path)
+        out, rows, no_comment, unknown, day, notes = build(path)
     except SummaryError as e:
         sys.exit(str(e))
     except PermissionError:
@@ -233,6 +321,8 @@ def main():
     if no_comment:
         print(f"\n! Без комментария строк: {len(no_comment)} (например: {no_comment[:10]}) — "
               "они вошли в «Итого», но не в Корректно/Ошибка/Убрал.")
+    for n in notes:
+        print("! " + n)
     if unknown:
         print(f"! Непонятный комментарий в строках: {unknown[:10]} — проверьте написание.")
     print("\nГотово:", out)
