@@ -170,26 +170,75 @@ def summary_mod():
     return _summary_mod
 
 
-def make_summary(src, name):
-    """src: uploaded .xlsx (temp path). Returns JSON for the page + id for download."""
+SID_RE = re.compile(r"[0-9a-f]{16}")
+MAX_SUMMARY_FILES = 6
+MAX_MARKS = 500
+
+
+def summary_dir(sid, create=False):
+    if not SID_RE.fullmatch(sid or ""):
+        raise ApiError(404, "Not found")
+    d = SUMMARY / sid
+    if create:
+        d.mkdir(parents=True, exist_ok=True)
+    elif not d.is_dir():
+        raise ApiError(404, "Summary expired, upload the files again")
+    return d
+
+
+def cleanup_summary():
     SUMMARY.mkdir(parents=True, exist_ok=True)
     now = time.time()
     for old in SUMMARY.glob("*"):
-        if now - old.stat().st_mtime > 86400:
-            old.unlink(missing_ok=True)
-    sid = secrets.token_hex(8)
-    out = SUMMARY / f"{sid}.xlsx"
+        try:
+            if now - old.stat().st_mtime > 86400:
+                shutil.rmtree(old, ignore_errors=True) if old.is_dir() else old.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def summary_add_file(sid, name, tmp):
+    """Stores one uploaded .xlsx in the session folder (sid empty -> new session). Returns the sid."""
+    if sid:
+        d = summary_dir(sid)
+    else:
+        cleanup_summary()
+        sid = secrets.token_hex(8)
+        d = summary_dir(sid, create=True)
+    names_f = d / "names.json"
+    names = json.loads(names_f.read_text(encoding="utf-8")) if names_f.exists() else []
+    if len(names) >= MAX_SUMMARY_FILES:
+        raise ApiError(400, "Too many files for one summary")
+    os.replace(tmp, d / f"src{len(names)}.xlsx")
+    names.append(name)
+    names_f.write_text(json.dumps(names, ensure_ascii=False), encoding="utf-8")
+    return sid
+
+
+def summary_build(sid, marks):
+    """Applies manual marks (to the server-side copies), recounts, returns JSON for the page."""
+    d = summary_dir(sid)
+    names = json.loads((d / "names.json").read_text(encoding="utf-8"))
+    srcs = [d / f"src{i}.xlsx" for i in range(len(names))]
     mod = summary_mod()
+    marks = [m for m in (marks or []) if isinstance(m, dict)][:MAX_MARKS]
+    for i in sorted({m.get("f") for m in marks if isinstance(m.get("f"), int) and 0 <= m["f"] < len(srcs)}):
+        mod.apply_marks(srcs[i], [m for m in marks if m.get("f") == i])
     try:
-        _, rows, no_comment, unknown, day, notes = mod.build(src, out, source_name=name)
+        res = mod.build(srcs, d / "out.xlsx", source_names=names)
     except mod.SummaryError as e:
         raise ApiError(400, str(e))
     except Exception:
         traceback.print_exc()
-        raise ApiError(400, "Could not read this file. Is it the processed report with the comments filled in?")
-    (SUMMARY / f"{sid}.name").write_text(Path(name).stem + "_итог.xlsx", encoding="utf-8")
-    return {"id": sid, "rows": rows, "no_comment": no_comment[:50], "no_comment_count": len(no_comment),
-            "unknown": unknown[:50], "notes": notes, "date": day.strftime("%d.%m.%Y") if day else None}
+        raise ApiError(400, "Could not read these files. Are they the processed reports with the comments filled in?")
+    stem = Path(names[res["main_index"]]).stem
+    (d / "out.name").write_text(stem + "_итог.xlsx", encoding="utf-8")
+    pending = res["pending"]
+    return {"id": sid, "rows": res["rows"], "files": names, "notes": res["notes"],
+            "pending": pending[:300], "pending_count": len(pending),
+            "unknown": [f"{names[u['f']]}, строка {u['row']}" for u in res["unknown"][:50]],
+            "choices": {"main": mod.CHOICES_MAIN, "eta": mod.CHOICES_ETA, "esc": mod.CHOICES_ESC},
+            "date": res["day"].strftime("%d.%m.%Y") if res["day"] else None}
 
 
 # ---------- API handlers ----------
@@ -365,23 +414,42 @@ class Handler(BaseHTTPRequestHandler):
             tmp.unlink(missing_ok=True)
         return {"ok": True, "name": name}
 
-    def _summary(self, name):
+    def _summary_upload(self, name, sid):
         name = safe_name(name)
         SUMMARY.mkdir(parents=True, exist_ok=True)
         tmp = SUMMARY / f".upload-{secrets.token_hex(6)}.xlsx"
         try:
             self._read_xlsx(tmp)
-            return make_summary(tmp, name)
+            return {"sid": summary_add_file(sid, name, tmp)}
         finally:
             tmp.unlink(missing_ok=True)
 
-    def _summary_download(self, sid):
-        if not re.fullmatch(r"[0-9a-f]{16}", sid):
-            raise ApiError(404, "Not found")
-        p = SUMMARY / f"{sid}.xlsx"
+    def _summary_build(self, sid):
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            self.close_connection = True
+            raise ApiError(400, "Bad Content-Length")
+        if n > 200_000:
+            self.close_connection = True
+            raise ApiError(413, "Request too large")
+        try:
+            body = json.loads(self.rfile.read(n) or b"{}") if n else {}
+        except ValueError:
+            raise ApiError(400, "Bad JSON")
+        return summary_build(sid, body.get("marks") if isinstance(body, dict) else None)
+
+    def _summary_download(self, sid, idx=None):
+        d = summary_dir(sid)
+        if idx is None:
+            p, out_name = d / "out.xlsx", (d / "out.name").read_text(encoding="utf-8") if (d / "out.name").exists() else "summary.xlsx"
+        else:
+            names = json.loads((d / "names.json").read_text(encoding="utf-8"))
+            if idx >= len(names):
+                raise ApiError(404, "Not found")
+            p, out_name = d / f"src{idx}.xlsx", Path(names[idx]).stem + "_с отметками.xlsx"
         if not p.is_file():
             raise ApiError(404, "Summary expired, build it again")
-        out_name = (SUMMARY / f"{sid}.name").read_text(encoding="utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         self.send_header("Content-Length", str(p.stat().st_size))
@@ -439,13 +507,25 @@ class Handler(BaseHTTPRequestHandler):
                     self.close_connection = True
                     raise ApiError(401, "Not signed in")
                 return self._json(200, self._upload(m_up.group(1)))
+            m_sb = re.fullmatch(r"/api/summary/([0-9a-f]{16})/build", path)
+            m_sf = re.fullmatch(r"/api/summary/([0-9a-f]{16})/file/(\d+)", path)
             m_sum = re.match(r"^/api/summary/(.+)$", path)
+            if m_sb and method == "POST":
+                if not self.authed():
+                    self.close_connection = True
+                    raise ApiError(401, "Not signed in")
+                return self._json(200, self._summary_build(m_sb.group(1)))
+            if m_sf and method == "GET":
+                if not self.authed():
+                    raise ApiError(401, "Not signed in")
+                return self._summary_download(m_sf.group(1), int(m_sf.group(2)))
             if m_sum and method in ("PUT", "GET"):
                 if not self.authed():
                     self.close_connection = method == "PUT"
                     raise ApiError(401, "Not signed in")
                 if method == "PUT":
-                    return self._json(200, self._summary(m_sum.group(1)))
+                    sid = (parse_qs(u.query).get("sid") or [""])[0]
+                    return self._json(200, self._summary_upload(m_sum.group(1), sid))
                 return self._summary_download(m_sum.group(1))
             m_dl = re.match(r"^/api/result/(.+)$", path)
             if method == "GET" and m_dl:

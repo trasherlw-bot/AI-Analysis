@@ -71,7 +71,7 @@ Run it again after about 20 minutes.
 - Enable HTTPS before using the page from outside your home network, otherwise the password is sent unencrypted.
 
 ## Summary (HDE Сводка)
-Page `http://trasherlw.fvds.ru/hde-analysis/summary.html` (same password). Upload the processed report with comments filled in and get
+Page `http://trasherlw.fvds.ru/hde-analysis/summary.html` (same password). Upload the processed report(s) with comments filled in and get
 the totals: Итого = all обращения; «Оценка» = Корректно / Ошибка / Убрал из потока over all обращения;
 per «Тип запроса» (Отмена, Подтверждение отмены, Перенос, Уточнение статуса, Другое) — Итого / Корректно / Ошибка / Убрал из потока;
 Эскалация — rows on sheet «Эскалации» minus the header, Корректно / Ошибка.
@@ -83,5 +83,14 @@ per «Тип запроса» (Отмена, Подтверждение отме
 The downloaded file is a copy of yours with the «Итог» sheet first.
 **Manual marking:** after the automatic pass, the «Комментарий КСЭ» column (and on «Эскалации») gets a drop-down
 (Корректно / Ошибка / Убрал из потока ассистента) and empty cells are highlighted yellow; the highlight disappears when you fill the cell.
+**Two file types, one table per date.** `queue_daily_YYYYMMDD.xlsx` (sheets Обращения / Эскалации) and `eta_daily_YYYYMMDD.xlsx`
+(sheet «Дата доставки»: ticket-type «Дата доставки»). Select both at once: files with the same date in the name are
+combined into ONE table, different dates give separate tables. The eta tickets count in every total.
+In an eta file column D «Что сделал ассистент» = «Ответил клиенту» → Ответил, «Передал оператору» → Перевод на оператора;
+column H «Комментарий КСЭ» containing «Корректно» → Корректно, any other text (incl. «Некорректно») → Ошибка.
+**Rows without a comment** are listed on the page (including «Эскалации»): pick Корректно / Ошибка / (Убрал из потока ассистента /
+Уточнение статуса for Обращения) and press «Применить отметки и пересчитать». The marks are written into server-side copies; download
+«… с отметками» to keep them. A comment «Уточнение статуса» in column I makes the row that type (it is not an evaluation).
+CLI: `python hde_summary.py queue_daily_20261212.xlsx eta_daily_20261212.xlsx` (several files = one table).
 Rules (column names, words to look for) are in the settings block at the top of `app/hde_summary.py`.
-Uploaded files are not kept: the result is stored in `data/work/summary/` and deleted after a day.
+Uploaded copies and results are stored in `data/work/summary/` and deleted after a day.

@@ -50,3 +50,16 @@ a.btn { text-decoration: none; display: inline-block; text-align: center; }
 .sum tr:not(.head):not(.total):not(.sub) td:first-child { padding-left: 22px; color: #a5adbb; }
 .row.between a.btn { text-decoration: none; }
 .sum tr.head td:first-child { text-align: left; }
+
+#groups > .card { margin-top: 16px; }
+.pend { width: 100%; border-collapse: collapse; font-size: 13px; margin: 8px 0 12px; }
+.pend th { text-align: left; color: #a5adbb; font-weight: 600; padding: 6px 8px; }
+.pend td { padding: 8px; border-top: 1px solid #262b38; vertical-align: top; }
+.pend .txt { max-width: 360px; color: #a5adbb; }
+.choices { white-space: nowrap; }
+.chip { font: inherit; font-size: 12px; margin: 0 4px 4px 0; padding: 5px 9px; border-radius: 999px; border: 1px solid #3a4152; background: transparent; color: #d8dce6; cursor: pointer; }
+.chip:hover { border-color: #6b7488; }
+.chip.on { background: #2f6f4f; border-color: #3d8f66; color: #fff; }
+main.wide { max-width: 1100px; }
+.pend .txt { min-width: 260px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.pend td:nth-child(4) { min-width: 260px; }
