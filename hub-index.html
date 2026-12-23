@@ -55,6 +55,7 @@
     a:hover { background: #fff; }
     a.secondary { color: #e5e7eb; background: #303646; }
     a.secondary:hover { background: #3c4354; }
+    .off { margin-top: auto; text-align: center; padding: 12px 16px; border-radius: 10px; font-weight: 650; color: #707887; background: #232733; cursor: default; }
     .status { font-size: 12px; color: #9ca3af; margin-top: 12px; }
     footer { margin-top: 28px; color: #707887; font-size: 12px; }
     @media (max-width: 560px) {
@@ -100,6 +101,14 @@
         <p class="description">Итоги по файлу HDE AI Analysis после проверки: Корректно / Ошибка / Убрал из потока по типам обращений и эскалациям.</p>
         <a class="secondary" href="/hde-analysis/summary.html">Open tool</a>
         <div class="status">Password required</div>
+      </article>
+
+      <article class="card">
+        <div class="icon" aria-hidden="true">◔</div>
+        <h2>HDE Monitor</h2>
+        <p class="description">Open-ticket queue report (B2B, VIP, B2C, Рестор, Авито): count and age of the oldest ticket, sent to Telegram.</p>
+        <span class="off">Runs automatically</span>
+        <div class="status">12:00 · 15:00 · 18:00 Moscow time</div>
       </article>
     </section>
 
